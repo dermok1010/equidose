@@ -1,4 +1,4 @@
-const CACHE = 'equidose-v4.0'
+const CACHE = 'equidose-v4.1'
 const APP_SHELL = ['./', './index.html', './manifest.json']
 
 self.addEventListener('install', event => {

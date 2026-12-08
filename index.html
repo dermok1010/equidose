@@ -235,6 +235,14 @@
     </div>
 
     <div class="library-section">
+      <h3>Share Drug Library</h3>
+      <p class="section-copy">Send your drugs to someone else as a file. They save the file, open EquiDose, and tap Import.</p>
+      <button id="share-library-btn" type="button">Share My Drugs</button>
+      <button id="import-library-btn" class="secondary" type="button">Import Drugs from a File</button>
+      <input id="import-file" class="hidden" type="file" accept=".txt,.json,text/plain,application/json">
+    </div>
+
+    <div class="library-section">
       <button id="reset-library-btn" class="danger" type="button">Reset Library to Original Drugs</button>
     </div>
   </section>
@@ -879,6 +887,126 @@
       calculate(false)
     }
 
+    function downloadFile(file) {
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(file)
+      link.download = file.name
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(function() { URL.revokeObjectURL(link.href) }, 1000)
+    }
+
+    function shareLibrary() {
+      const text = JSON.stringify({
+        app: 'equidose',
+        categories: library.categories,
+        medications: library.medications
+      }, null, 2)
+      // .txt because phone share menus refuse .json files
+      const file = new File([text], 'equidose-drugs.txt', { type: 'text/plain' })
+
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file] }).catch(function(e) {
+          if (e.name !== 'AbortError') downloadFile(file)
+        })
+      } else {
+        downloadFile(file)
+      }
+    }
+
+    // Returns a clean copy of a shared drug, or null if anything in it is unusable
+    function cleanDrug(med) {
+      const text = function(v) { return typeof v === 'string' ? v.trim() : '' }
+      const positive = function(v) { return typeof v === 'number' && Number.isFinite(v) && v > 0 }
+      if (!med || !text(med.name) || !text(med.category) || !Array.isArray(med.doses) || !med.doses.length) return null
+
+      const doses = []
+      for (const d of med.doses) {
+        if (!d || !doseTypes.some(function(t) { return t.value === d.type }) || !positive(d.rate)) return null
+        const fields = doseFieldLabels(d.type)
+        const dose = { label: text(d.label) || 'Dose', type: d.type, rate: d.rate }
+        if (fields.showStrength) {
+          if (!positive(d.strength)) return null
+          dose.strength = d.strength
+        }
+        if (fields.showPerKg) {
+          if (!positive(d.perKg)) return null
+          dose.perKg = d.perKg
+        }
+        doses.push(dose)
+      }
+
+      return {
+        name: text(med.name),
+        category: text(med.category),
+        routes: text(med.routes),
+        frequency: text(med.frequency),
+        doses: doses
+      }
+    }
+
+    function importLibrary(contents) {
+      let shared = null
+      try {
+        const data = JSON.parse(contents)
+        if (data.app === 'equidose') shared = data.medications.map(cleanDrug)
+      } catch (e) {}
+      if (!shared || shared.includes(null)) {
+        alert('That file could not be read as an EquiDose drug list. Nothing was changed.')
+        return
+      }
+
+      const added = []
+      const different = []
+      shared.forEach(function(med) {
+        const mine = library.medications.find(function(m) { return m.name.toLowerCase() === med.name.toLowerCase() })
+        if (!mine) added.push(med)
+        else if (JSON.stringify(cleanDrug(mine)) !== JSON.stringify(med)) different.push({ id: mine.id, med: med })
+      })
+
+      if (!added.length && !different.length) {
+        alert('You already have all of these drugs.')
+        return
+      }
+
+      const names = function(meds) { return meds.map(function(m) { return '• ' + m.name }).join('\n') }
+      const addNew = added.length > 0 &&
+        confirm('Add ' + added.length + ' new drug(s)?\n\n' + names(added))
+      const replace = different.length > 0 &&
+        confirm('These drugs are different from yours:\n\n' + names(different.map(function(d) { return d.med })) +
+          '\n\nOK = use the shared version\nCancel = keep yours')
+      if (!addNew && !replace) return
+
+      const incoming = []
+      if (addNew) {
+        added.forEach(function(med, i) {
+          med.id = 'custom-' + Date.now() + '-' + i
+          library.medications.push(med)
+          incoming.push(med)
+        })
+      }
+      if (replace) {
+        different.forEach(function(d) {
+          d.med.id = d.id
+          const index = library.medications.findIndex(function(m) { return m.id === d.id })
+          library.medications[index] = d.med
+          incoming.push(d.med)
+        })
+      }
+      incoming.forEach(function(med) {
+        const existing = library.categories.find(function(c) { return c.toLowerCase() === med.category.toLowerCase() })
+        if (existing) med.category = existing
+        else library.categories.push(med.category)
+      })
+
+      saveLibrary()
+      resetDrugForm()
+      refreshLibraryUI()
+      calculate(false)
+      alert('Done. Check the doses of imported drugs before using them.')
+    }
+
     function init() {
       greeting()
       refreshLibraryUI()
@@ -912,6 +1040,18 @@
       document.getElementById('save-drug-btn').addEventListener('click', saveDrug)
       document.getElementById('cancel-edit-btn').addEventListener('click', resetDrugForm)
       document.getElementById('reset-library-btn').addEventListener('click', resetLibrary)
+      document.getElementById('share-library-btn').addEventListener('click', shareLibrary)
+
+      const importFile = document.getElementById('import-file')
+      document.getElementById('import-library-btn').addEventListener('click', function() { importFile.click() })
+      importFile.addEventListener('change', function() {
+        const file = importFile.files[0]
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = function() { importLibrary(reader.result) }
+        reader.readAsText(file)
+        importFile.value = ''
+      })
     }
 
     init()
